@@ -23,6 +23,7 @@ Planning and execution are distinct but share one todo list:
 - Multiple `in_progress` items are rejected rather than silently rewritten.
 - `blocked` items require a note explaining the blocker.
 - Todos remain available after planning mode ends and across reload, resume, and tree navigation.
+- The footer status disappears when every todo is complete; it remains visible while planning mode itself is active.
 - Tool restoration tracks only tools removed by planning mode, preserving tools added by other extensions.
 - `.env` edits and writes are always blocked.
 - `[DONE:s1]` and `[DONE:1]` remain supported as backward-compatible completion markers; `update_plan` is preferred.

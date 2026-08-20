@@ -9,6 +9,7 @@ import {
 	enterPlanModeTools,
 	exitPlanModeTools,
 	MUTATING_TOOLS,
+	planFooterState,
 	planShouldCollapse,
 	triggerImplementationTurn,
 	UPDATE_PLAN_TOOL,
@@ -163,23 +164,8 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 	}
 
 	function updateUi(ctx: ExtensionContext): void {
-		const completed = todoItems.filter((item) => item.completed).length;
-		const blocked = todoItems.filter((item) => item.status === "blocked").length;
-		if (planModeEnabled) {
-			ctx.ui.setStatus("planning-mode", ctx.ui.theme.fg("warning", blocked > 0 ? `plan · ${blocked} blocked` : "plan"));
-		} else if (todoItems.length > 0) {
-			const label = `plan ${completed}/${todoItems.length}${blocked > 0 ? ` · ${blocked} blocked` : ""}`;
-			ctx.ui.setStatus(
-				"planning-mode",
-				completed === todoItems.length
-					? ctx.ui.theme.fg("success", label)
-					: blocked > 0
-						? ctx.ui.theme.fg("warning", label)
-						: ctx.ui.theme.fg("accent", label),
-			);
-		} else {
-			ctx.ui.setStatus("planning-mode", undefined);
-		}
+		const footer = planFooterState(todoItems, planModeEnabled);
+		ctx.ui.setStatus("planning-mode", footer ? ctx.ui.theme.fg(footer.tone, footer.label) : undefined);
 
 		if (todoItems.length === 0) {
 			ctx.ui.setWidget("planning-mode", undefined);

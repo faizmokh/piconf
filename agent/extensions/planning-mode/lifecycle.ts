@@ -12,6 +12,11 @@ export interface EnterPlanToolsResult {
 	removedTools: string[];
 }
 
+export interface PlanFooterState {
+	label: string;
+	tone: "accent" | "warning";
+}
+
 export function enterPlanModeTools(toolNames: string[], previouslyRemoved: string[] = []): EnterPlanToolsResult {
 	const withoutPlanTool = toolNames.filter((name) => name !== UPDATE_PLAN_TOOL);
 	const newlyRemoved = withoutPlanTool.filter((name) => MUTATING_TOOLS.has(name));
@@ -45,6 +50,19 @@ export function triggerImplementationTurn(
 ): void {
 	if (isIdle) sendUserMessage(kickoff);
 	else sendUserMessage(kickoff, { deliverAs: "followUp" });
+}
+
+export function planFooterState(items: PlanItem[], planModeEnabled: boolean): PlanFooterState | undefined {
+	const completed = items.filter((item) => item.completed).length;
+	const blocked = items.filter((item) => item.status === "blocked").length;
+	if (planModeEnabled) {
+		return { label: blocked > 0 ? `plan · ${blocked} blocked` : "plan", tone: "warning" };
+	}
+	if (items.length === 0 || completed === items.length) return undefined;
+	return {
+		label: `plan ${completed}/${items.length}${blocked > 0 ? ` · ${blocked} blocked` : ""}`,
+		tone: blocked > 0 ? "warning" : "accent",
+	};
 }
 
 export function widgetExpandedAfterTodoChange(previous: PlanItem[], next: PlanItem[], current: boolean): boolean {
