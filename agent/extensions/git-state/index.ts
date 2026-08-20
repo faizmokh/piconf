@@ -28,13 +28,7 @@ export default function gitStateExtension(pi: ExtensionAPI): void {
 				}, ctx.cwd),
 			(state) => {
 				if (generation !== schedulerGeneration) return;
-				if (state === "clean") {
-					ctx.ui.setStatus(STATUS_KEY, ctx.ui.theme.fg("success", "git: clean"));
-				} else if (state === "dirty") {
-					ctx.ui.setStatus(STATUS_KEY, ctx.ui.theme.fg("warning", "git: dirty"));
-				} else {
-					ctx.ui.setStatus(STATUS_KEY, undefined);
-				}
+				ctx.ui.setStatus(STATUS_KEY, state === "dirty" ? ctx.ui.theme.fg("warning", "*") : undefined);
 			},
 		);
 
@@ -46,7 +40,7 @@ export default function gitStateExtension(pi: ExtensionAPI): void {
 	}
 
 	pi.registerCommand("git-status", {
-		description: "Refresh the git clean/dirty footer indicator",
+		description: "Refresh the git dirty-branch footer indicator",
 		handler: async (_args, ctx) => {
 			await refresh(ctx);
 		},

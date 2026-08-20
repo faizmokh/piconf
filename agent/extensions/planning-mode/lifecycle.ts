@@ -58,16 +58,17 @@ export function triggerImplementationTurn(
 }
 
 export function planFooterState(items: PlanItem[], planModeEnabled: boolean): PlanFooterState | undefined {
-	const completed = items.filter((item) => item.completed).length;
+	if (!planModeEnabled) return undefined;
 	const blocked = items.filter((item) => item.status === "blocked").length;
-	if (planModeEnabled) {
-		return { label: blocked > 0 ? `plan · ${blocked} blocked` : "plan", tone: "warning" };
-	}
-	if (items.length === 0 || completed === items.length) return undefined;
-	return {
-		label: `plan ${completed}/${items.length}${blocked > 0 ? ` · ${blocked} blocked` : ""}`,
-		tone: blocked > 0 ? "warning" : "accent",
-	};
+	return { label: blocked > 0 ? `plan · ${blocked} blocked` : "plan", tone: "warning" };
+}
+
+export function shouldShowPlanWidget(items: PlanItem[], planModeEnabled: boolean): boolean {
+	return planModeEnabled && items.length > 0;
+}
+
+export function shouldClearCompletedPlan(items: PlanItem[]): boolean {
+	return items.length > 0 && items.every((item) => item.completed);
 }
 
 export function widgetExpandedAfterTodoChange(previous: PlanItem[], next: PlanItem[], current: boolean): boolean {

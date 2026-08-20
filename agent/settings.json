@@ -1,13 +1,16 @@
 {
   "lastChangelogVersion": "0.84.2",
   "defaultProvider": "openai-codex",
-  "defaultModel": "gpt-5.5",
-  "defaultThinkingLevel": "high",
+  "defaultModel": "gpt-5.4-mini",
+  "defaultThinkingLevel": "minimal",
   "theme": "dark",
   "enableInstallTelemetry": false,
   "externalEditor": "code --wait",
   "enabledModels": [
     "gpt-*"
   ],
-  "collapseChangelog": true
+  "collapseChangelog": true,
+  "packages": [
+    "npm:pi-mcp-adapter"
+  ]
 }

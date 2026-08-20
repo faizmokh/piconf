@@ -1,17 +1,17 @@
-# Planning Mode + Todos
+# Planning Mode
 
-A Codex/OpenCode-style planning workflow for pi with persistent todo tracking.
+A Codex/OpenCode-style planning workflow for pi with internal execution tracking.
 
 ## Workflow
 
-Planning and execution are distinct but share one todo list:
+Planning and execution share internal state without keeping the plan visible during execution:
 
 1. `/plan on` enters read-only planning mode.
 2. When requirements are ambiguous, the agent uses `ask_user` to show selectable clarification options before producing plan steps.
 3. The agent inspects the project and creates or refines todos with `update_plan` after the direction is confirmed.
 4. `/plan implement` approves the plan, exits planning mode, marks the first pending todo active, and immediately starts an agent turn with an implementation kickoff.
-5. During implementation, `update_plan` or `/todo` keeps progress current.
-6. When every todo completes, the widget collapses to its summary. `/todos expand` shows it again.
+5. During implementation, `update_plan` or `/todo` keeps progress current without showing the plan widget or footer status.
+6. When every step completes, the stored plan clears automatically.
 
 `/plan off` only leaves planning mode; it does not implicitly start a todo.
 
@@ -26,8 +26,9 @@ Planning and execution are distinct but share one todo list:
 - Planning-only plans may keep every item `pending`; at most one item may be `in_progress`.
 - Multiple `in_progress` items are rejected rather than silently rewritten.
 - `blocked` items require a note explaining the blocker.
-- Todos remain available after planning mode ends and across reload, resume, and tree navigation.
-- The footer status disappears when every todo is complete; it remains visible while planning mode itself is active.
+- Plan state remains available internally during execution and across reload, resume, and tree navigation.
+- The plan widget and footer status are visible only while plan mode is active.
+- Completed plans clear automatically instead of lingering as a todo list.
 - Tool restoration tracks only tools removed by planning mode, preserving tools added by other extensions.
 - `.env` edits and writes are always blocked.
 - `[DONE:s1]` and `[DONE:1]` remain supported as backward-compatible completion markers; `update_plan` is preferred.
@@ -54,6 +55,6 @@ Todos accept a stable ID such as `s2` or the current display number such as `2`.
 - `/todo unblock <id|number>` — return a blocked todo to pending
 - `/todo remove <id|number>` — remove a todo without recycling its stable ID
 - `/todo clear` — clear todos without leaving planning mode
-- `/todos expand|collapse|toggle` — control widget detail
+- `/todos expand|collapse|toggle` — control widget detail while plan mode is active
 
 Starting a todo while planning mode is active is intentionally rejected; use `/plan implement` for the safe planning-to-execution transition.

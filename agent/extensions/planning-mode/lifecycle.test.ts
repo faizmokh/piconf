@@ -8,6 +8,8 @@ import {
 	implementationTarget,
 	planFooterState,
 	planShouldCollapse,
+	shouldClearCompletedPlan,
+	shouldShowPlanWidget,
 	triggerImplementationTurn,
 	widgetExpandedAfterTodoChange,
 } from "./lifecycle.ts";
@@ -53,14 +55,20 @@ test("implementation selects the first pending item and builds an execution kick
 	]);
 });
 
-test("footer hides completed plans but still indicates active plan mode", () => {
+test("footer and widget are visible only while plan mode is active", () => {
 	const completed = reconcilePlanItems([{ text: "Done", status: "completed" }]).items;
 	const pending = reconcilePlanItems([{ text: "Next", status: "pending" }]).items;
 	const blocked = reconcilePlanItems([{ text: "Waiting", status: "blocked", note: "Need access" }]).items;
-	assert.equal(planFooterState(completed, false), undefined);
-	assert.deepEqual(planFooterState(completed, true), { label: "plan", tone: "warning" });
-	assert.deepEqual(planFooterState(pending, false), { label: "plan 0/1", tone: "accent" });
-	assert.deepEqual(planFooterState(blocked, false), { label: "plan 0/1 · 1 blocked", tone: "warning" });
+	assert.equal(planFooterState(pending, false), undefined);
+	assert.equal(planFooterState(blocked, false), undefined);
+	assert.deepEqual(planFooterState(pending, true), { label: "plan", tone: "warning" });
+	assert.deepEqual(planFooterState(blocked, true), { label: "plan · 1 blocked", tone: "warning" });
+	assert.equal(shouldShowPlanWidget(pending, false), false);
+	assert.equal(shouldShowPlanWidget([], true), false);
+	assert.equal(shouldShowPlanWidget(pending, true), true);
+	assert.equal(shouldClearCompletedPlan(completed), true);
+	assert.equal(shouldClearCompletedPlan(pending), false);
+	assert.equal(shouldClearCompletedPlan([]), false);
 });
 
 test("completion auto-collapses, reopening expands, and manual preference controls rendering", () => {

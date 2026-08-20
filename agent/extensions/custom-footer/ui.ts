@@ -3,11 +3,11 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 export const NERD_ICONS = {
 	folder: "",
 	branch: "",
-	clean: "",
-	dirty: "",
+	dirty: "*",
 	plan: "",
 	context: "󰍛",
 	model: "󰧑",
+	mcp: "󰒋",
 } as const;
 
 export interface FooterStyles {
@@ -31,7 +31,12 @@ export interface FooterInput {
 	gitStatus?: string;
 	planStatus?: string;
 	contextPercent?: number | null;
+	contextTokens?: number | null;
+	contextWindow?: number | null;
 	model?: string;
+	provider?: string;
+	thinkingLevel?: string;
+	mcpConnectedCount?: number | null;
 }
 
 interface Segment {
@@ -70,6 +75,26 @@ export function sanitizeFooterStatus(text: string | undefined): string | undefin
 		.replace(/\s+/g, " ")
 		.trim();
 	return sanitized || undefined;
+}
+
+export function formatTokenCount(tokens: number | null | undefined): string {
+	if (tokens == null || !Number.isFinite(tokens)) return "?";
+	const abs = Math.abs(tokens);
+	if (abs >= 1_000_000) {
+		const value = tokens / 1_000_000;
+		return `${Number.isInteger(value) ? value.toFixed(0) : value.toFixed(1)}M`;
+	}
+	if (abs >= 1_000) {
+		const value = tokens / 1_000;
+		return `${Number.isInteger(value) ? value.toFixed(0) : value.toFixed(1)}k`;
+	}
+	return tokens.toFixed(0);
+}
+
+export function formatContextLabel(percent: number | null | undefined, tokens: number | null | undefined, window: number | null | undefined): string {
+	const percentLabel = percent == null ? "?" : `${percent.toFixed(0)}%`;
+	if (tokens == null && window == null) return percentLabel;
+	return `${percentLabel} ${formatTokenCount(tokens)}/${formatTokenCount(window)}`;
 }
 
 export function formatFooterCwd(cwd: string, home?: string): string {
@@ -136,7 +161,7 @@ function packSegments(
 
 function gitState(status: string | undefined): "clean" | "dirty" | undefined {
 	const sanitized = sanitizeFooterStatus(status)?.toLowerCase();
-	if (sanitized?.includes("dirty")) return "dirty";
+	if (sanitized?.includes("dirty") || sanitized?.includes(NERD_ICONS.dirty)) return "dirty";
 	if (sanitized?.includes("clean")) return "clean";
 	return undefined;
 }
@@ -149,12 +174,12 @@ export function renderFooter(
 ): string[] {
 	if (width <= 0) return [];
 
-	const left: Segment[] = [makeSegment(NERD_ICONS.folder, formatFooterCwd(input.cwd, input.home), styles.muted)];
-	if (input.branch) left.push(makeSegment(NERD_ICONS.branch, input.branch, styles.muted));
-
 	const state = gitState(input.gitStatus);
-	if (state === "clean") left.push(makeSegment(NERD_ICONS.clean, "clean", styles.success));
-	if (state === "dirty") left.push(makeSegment(NERD_ICONS.dirty, "dirty", styles.warning));
+	const left: Segment[] = [makeSegment(NERD_ICONS.folder, formatFooterCwd(input.cwd, input.home), styles.muted)];
+	if (input.branch) {
+		const branchLabel = state === "dirty" ? `${input.branch} ${NERD_ICONS.dirty}` : input.branch;
+		left.push(makeSegment(NERD_ICONS.branch, branchLabel, state === "dirty" ? styles.warning : styles.muted));
+	}
 
 	const right: Segment[] = [];
 	const plan = sanitizeFooterStatus(input.planStatus);
@@ -163,7 +188,7 @@ export function renderFooter(
 		right.push(makeSegment(NERD_ICONS.plan, plan, planStyle));
 	}
 
-	const contextLabel = input.contextPercent == null ? "?" : `${input.contextPercent.toFixed(0)}%`;
+	const contextLabel = formatContextLabel(input.contextPercent, input.contextTokens, input.contextWindow);
 	const contextStyle =
 		input.contextPercent != null && input.contextPercent > 90
 			? styles.error
@@ -171,7 +196,12 @@ export function renderFooter(
 				? styles.warning
 				: styles.muted;
 	right.push(makeSegment(NERD_ICONS.context, contextLabel, contextStyle));
-	right.push(makeSegment(NERD_ICONS.model, input.model || "no model", styles.muted));
+	const modelDetails = [input.provider, input.thinkingLevel].filter(Boolean).join(", ");
+	const modelLabel = input.model ? `${input.model}${modelDetails ? `(${modelDetails})` : ""}` : "no model";
+	right.push(makeSegment(NERD_ICONS.model, modelLabel, styles.muted));
+	if (input.mcpConnectedCount != null && Number.isFinite(input.mcpConnectedCount)) {
+		right.push(makeSegment(NERD_ICONS.mcp, `${input.mcpConnectedCount.toFixed(0)} mcp`, styles.muted));
+	}
 
 	const leftLine = joinSegments(left, styles);
 	const rightLine = joinSegments(right, styles);

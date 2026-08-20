@@ -13,6 +13,8 @@ import {
 	MUTATING_TOOLS,
 	planFooterState,
 	planShouldCollapse,
+	shouldClearCompletedPlan,
+	shouldShowPlanWidget,
 	triggerImplementationTurn,
 	UPDATE_PLAN_TOOL,
 	widgetExpandedAfterTodoChange,
@@ -175,6 +177,14 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 		todoItems = cloneItems(items);
 	}
 
+	function clearCompletedPlan(): boolean {
+		if (!shouldClearCompletedPlan(todoItems)) return false;
+		todoItems = [];
+		nextPlanId = 1;
+		widgetExpanded = true;
+		return true;
+	}
+
 	function snapshotState(): PlanningState {
 		return {
 			version: 2,
@@ -206,7 +216,7 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 		const footer = planFooterState(todoItems, planModeEnabled);
 		ctx.ui.setStatus("planning-mode", footer ? ctx.ui.theme.fg(footer.tone, footer.label) : undefined);
 
-		if (todoItems.length === 0) {
+		if (!shouldShowPlanWidget(todoItems, planModeEnabled)) {
 			ctx.ui.setWidget("planning-mode", undefined);
 			return;
 		}
@@ -261,26 +271,38 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 		if (result.error) return { message: result.error, updated: false };
 		assignTodos(result.collection.items);
 		nextPlanId = result.collection.nextPlanId;
+		clearCompletedPlan();
 		syncTools();
 		updateUi(ctx);
 		persistState();
 		return { message: result.item ? `${result.item.id}: ${result.item.text} [${result.item.status}]` : "Todos updated.", updated: true };
 	}
 
-	function replacePlan(rawItems: RawPlanItem[], ctx: ExtensionContext): { message: string; updated: boolean } {
+	function replacePlan(
+		rawItems: RawPlanItem[],
+		ctx: ExtensionContext,
+	): { message: string; updated: boolean; displayItems: PlanItem[] } {
 		const reconciled = reconcilePlanItems(rawItems, todoItems, nextPlanId);
-		if (reconciled.error) return { message: reconciled.error, updated: false };
-		if (reconciled.items.length === 0) return { message: "No valid plan steps were provided.", updated: false };
+		if (reconciled.error) return { message: reconciled.error, updated: false, displayItems: cloneItems(todoItems) };
+		if (reconciled.items.length === 0) {
+			return { message: "No valid plan steps were provided.", updated: false, displayItems: cloneItems(todoItems) };
+		}
 
+		const displayItems = cloneItems(reconciled.items);
 		assignTodos(reconciled.items);
 		nextPlanId = reconciled.nextPlanId;
+		clearCompletedPlan();
 		syncTools();
 		updateUi(ctx);
 		persistState();
 
 		return {
-			message: [`Plan updated: ${todoItems.filter((item) => item.completed).length}/${todoItems.length} completed.`, formatPlanForModel(todoItems)].join("\n"),
+			message: [
+				`Plan updated: ${displayItems.filter((item) => item.completed).length}/${displayItems.length} completed.`,
+				formatPlanForModel(displayItems),
+			].join("\n"),
 			updated: true,
+			displayItems,
 		};
 	}
 
@@ -307,6 +329,7 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 		nextPlanId = nextState.nextPlanId ?? 1;
 		toolsRemovedByPlanMode = [...(nextState.toolsRemovedByPlanMode ?? [])];
 		widgetExpanded = nextState.widgetExpanded ?? true;
+		clearCompletedPlan();
 		syncTools();
 		updateUi(ctx);
 	}
@@ -414,7 +437,7 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 			return {
 				content: [{ type: "text", text: result.message }],
 				details: {
-					todos: cloneItems(todoItems),
+					todos: cloneItems(result.displayItems),
 					planModeEnabled,
 					nextPlanId,
 					error: result.updated ? undefined : result.message,
@@ -642,6 +665,7 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 		const markedItems = cloneItems(todoItems);
 		if (markedItems.length > 0 && markCompletedSteps(assistantText, markedItems) > 0) {
 			assignTodos(markedItems);
+			clearCompletedPlan();
 			syncTools();
 			updateUi(ctx);
 			persistState();

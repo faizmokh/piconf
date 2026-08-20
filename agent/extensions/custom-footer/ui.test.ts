@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { NERD_ICONS, renderFooter, sanitizeFooterStatus } from "./ui.ts";
+import { NERD_ICONS, formatContextLabel, formatTokenCount, renderFooter, sanitizeFooterStatus } from "./ui.ts";
 
 const fullInput = {
 	cwd: "/Users/faizmokh/.pi",
@@ -10,7 +10,12 @@ const fullInput = {
 	gitStatus: "git: clean",
 	planStatus: "plan 1/4",
 	contextPercent: 42,
+	contextTokens: 114_000,
+	contextWindow: 272_000,
 	model: "gpt-5.6-sol",
+	provider: "openai",
+	thinkingLevel: "minimal",
+	mcpConnectedCount: 3,
 };
 
 const taggedStyles = {
@@ -23,25 +28,26 @@ const taggedStyles = {
 };
 
 test("renders every requested category on one quiet line when space permits", () => {
-	const lines = renderFooter(fullInput, 100);
+	const lines = renderFooter(fullInput, 120);
 	assert.equal(lines.length, 1);
 	for (const icon of [
 		NERD_ICONS.folder,
 		NERD_ICONS.branch,
-		NERD_ICONS.clean,
 		NERD_ICONS.plan,
 		NERD_ICONS.context,
 		NERD_ICONS.model,
+		NERD_ICONS.mcp,
 	]) {
 		assert.ok(lines[0]?.includes(icon), `missing ${icon}`);
 	}
 	assert.match(lines[0] ?? "", /~\/.pi/);
 	assert.match(lines[0] ?? "", /main/);
-	assert.match(lines[0] ?? "", /clean/);
+	assert.doesNotMatch(lines[0] ?? "", /\b(clean|dirty)\b/);
 	assert.match(lines[0] ?? "", /plan 1\/4/);
-	assert.match(lines[0] ?? "", /42%/);
-	assert.match(lines[0] ?? "", /gpt-5\.6-sol$/);
-	assert.equal(Array.from(lines[0] ?? "").length, 100);
+	assert.match(lines[0] ?? "", /42% 114k\/272k/);
+	assert.match(lines[0] ?? "", /gpt-5\.6-sol\(openai, minimal\)/);
+	assert.match(lines[0] ?? "", /3 mcp$/);
+	assert.equal(Array.from(lines[0] ?? "").length, 120);
 });
 
 test("wraps complete segments at narrow widths without dropping categories", () => {
@@ -51,10 +57,10 @@ test("wraps complete segments at narrow widths without dropping categories", () 
 	for (const icon of [
 		NERD_ICONS.folder,
 		NERD_ICONS.branch,
-		NERD_ICONS.clean,
 		NERD_ICONS.plan,
 		NERD_ICONS.context,
 		NERD_ICONS.model,
+		NERD_ICONS.mcp,
 	]) {
 		assert.ok(lines.some((line) => line.includes(icon)), `missing ${icon}`);
 	}
@@ -66,14 +72,14 @@ test("handles missing repository, plan, context, and model data clearly", () => 
 	assert.match(footer, / \/tmp\/work/);
 	assert.match(footer, /󰍛 \?/);
 	assert.match(footer, /󰧑 no model/);
-	assert.doesNotMatch(footer, /|||/);
+	assert.doesNotMatch(footer, /|\*||󰒋/);
 });
 
-test("uses semantic styles for dirty, blocked, and high-context states", () => {
+test("uses semantic styles for dirty branches, blocked plans, and high-context states", () => {
 	const lines = renderFooter(
 		{
 			...fullInput,
-			gitStatus: "\u001b[33mgit: dirty\u001b[0m",
+			gitStatus: "\u001b[33m*\u001b[0m",
 			planStatus: "\u001b[33mplan 1/3 · 1 blocked\u001b[0m",
 			contextPercent: 94,
 		},
@@ -81,15 +87,29 @@ test("uses semantic styles for dirty, blocked, and high-context states", () => {
 		taggedStyles,
 	);
 	const footer = lines.join("\n");
-	assert.match(footer, /\[warning\] dirty/);
+	assert.match(footer, /\[warning\] main \*/);
+	assert.doesNotMatch(footer, /\bdirty\b/);
 	assert.match(footer, /\[warning\] plan 1\/3 · 1 blocked/);
-	assert.match(footer, /\[error\]󰍛 94%/);
+	assert.match(footer, /\[error\]󰍛 94% 114k\/272k/);
+	assert.match(footer, /\[muted\]󰧑 gpt-5\.6-sol\(openai, minimal\)/);
+	assert.match(footer, /\[muted\]󰒋 3 mcp/);
 });
 
 test("distinguishes normal plan progress and elevated context usage", () => {
 	const footer = renderFooter({ ...fullInput, contextPercent: 75 }, 200, taggedStyles).join("\n");
 	assert.match(footer, /\[accent\] plan 1\/4/);
-	assert.match(footer, /\[warning\]󰍛 75%/);
+	assert.match(footer, /\[warning\]󰍛 75% 114k\/272k/);
+});
+
+test("formats current context tokens with the context window", () => {
+	assert.equal(formatTokenCount(999), "999");
+	assert.equal(formatTokenCount(1_000), "1k");
+	assert.equal(formatTokenCount(114_500), "114.5k");
+	assert.equal(formatTokenCount(1_200_000), "1.2M");
+	assert.equal(formatTokenCount(null), "?");
+	assert.equal(formatContextLabel(42, 114_000, 272_000), "42% 114k/272k");
+	assert.equal(formatContextLabel(null, null, 272_000), "? ?/272k");
+	assert.equal(formatContextLabel(null, null, null), "?");
 });
 
 test("sanitizes themed extension status text before composing the footer", () => {
