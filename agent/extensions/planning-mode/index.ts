@@ -1,9 +1,11 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, TextContent } from "@earendil-works/pi-ai";
+import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Key, Text, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import {
+	ASK_USER_TOOL,
 	implementationKickoff,
 	implementationTarget,
 	enterPlanModeTools,
@@ -34,6 +36,13 @@ import {
 	type TodoCollection,
 	type TodoMutationResult,
 } from "./todo.ts";
+import {
+	compactClarificationSummary,
+	formatClarificationAnswers,
+	normalizeClarificationQuestions,
+	showClarification,
+	type ClarificationResult,
+} from "./clarification.ts";
 import { renderPlanWidget } from "./ui.ts";
 import { extractPlanItems, isProtectedEnvPath, isSafeCommand } from "./utils.ts";
 
@@ -41,6 +50,36 @@ const PLAN_STATE_TYPE = "planning-state";
 const PLAN_CONTEXT_TYPE = "planning-context";
 const PLAN_MODE_SHORTCUTS = [Key.super("p"), Key.ctrlAlt("p")];
 const PLAN_MODE_SHORTCUT_LABEL = "Cmd+P / Ctrl+Alt+P";
+
+const ClarificationOptionParams = Type.Object({
+	value: Type.String({ description: "Stable value returned for this option" }),
+	label: Type.String({ description: "Concise option label" }),
+	description: Type.Optional(Type.String({ description: "Short tradeoff or explanation" })),
+});
+
+const ClarificationQuestionParams = Type.Object({
+	id: Type.String({ description: "Unique question identifier" }),
+	label: Type.Optional(Type.String({ description: "Short context label, such as Scope or Priorities" })),
+	prompt: Type.String({ description: "Focused question shown to the user" }),
+	selection: Type.Optional(
+		StringEnum(["single", "multiple"] as const, {
+			description: "Use multiple only when more than one option may be selected; defaults to single",
+		}),
+	),
+	options: Type.Array(ClarificationOptionParams, {
+		description: "Concrete choices with meaningful tradeoffs; Other is added automatically",
+		minItems: 1,
+		maxItems: 8,
+	}),
+});
+
+const AskUserParams = Type.Object({
+	questions: Type.Array(ClarificationQuestionParams, {
+		description: "One important question, or a related group asked as a short flow",
+		minItems: 1,
+		maxItems: 6,
+	}),
+});
 
 const UpdatePlanParams = Type.Object({
 	explanation: Type.Optional(Type.String({ description: "Why the plan changed, if useful" })),
@@ -279,6 +318,76 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.registerTool({
+		name: ASK_USER_TOOL,
+		label: "Ask User",
+		description:
+			"Ask one important clarification question or a short group of related questions in plan mode. Supports single and multiple selection. Every question automatically includes an Other response.",
+		promptSnippet: "Ask focused plan-mode clarification questions with selectable options",
+		promptGuidelines: [
+			"Use ask_user in plan mode when meaningful ambiguity could change the implementation plan.",
+			"Use ask_user to offer concrete options and ask multiple related refinement questions in one call when useful.",
+			"Do not call update_plan or present plan steps until required ask_user answers have been confirmed.",
+		],
+		parameters: AskUserParams,
+		executionMode: "sequential",
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			if (!planModeEnabled) {
+				return {
+					content: [{ type: "text", text: "ask_user is available only while plan mode is active." }],
+					details: { status: "unavailable", answers: [] } satisfies ClarificationResult,
+				};
+			}
+
+			const normalized = normalizeClarificationQuestions(params.questions);
+			if (normalized.error) throw new Error(normalized.error);
+			const result = await showClarification(ctx, normalized.questions);
+			if (result.status === "cancelled") {
+				return {
+					content: [{
+						type: "text",
+						text: "The user dismissed the clarification UI and returned to normal input. Do not infer answers or produce plan steps; wait for the user.",
+					}],
+					details: result,
+					terminate: true,
+				};
+			}
+			if (result.status === "unavailable") {
+				return {
+					content: [{
+						type: "text",
+						text: "Interactive options are unavailable in this mode. Ask the questions in normal text and do not produce plan steps yet.",
+					}],
+					details: result,
+				};
+			}
+			return {
+				content: [{ type: "text", text: `Answers confirmed:\n${formatClarificationAnswers(result.answers)}` }],
+				details: result,
+			};
+		},
+		renderCall(args, theme) {
+			const count = Array.isArray(args.questions) ? args.questions.length : 0;
+			return new Text(
+				theme.fg("toolTitle", theme.bold("ask_user ")) +
+					theme.fg("muted", `${count} question${count === 1 ? "" : "s"}`),
+				0,
+				0,
+			);
+		},
+		renderResult(result, _options, theme) {
+			const details = result.details as ClarificationResult | undefined;
+			if (!details) return new Text("", 0, 0);
+			if (details.status === "cancelled") return new Text(theme.fg("warning", "Returned to editor"), 0, 0);
+			if (details.status === "unavailable") return new Text(theme.fg("warning", "Options UI unavailable"), 0, 0);
+			return new Text(
+				theme.fg("success", "✓ ") + theme.fg("muted", compactClarificationSummary(details.answers)),
+				0,
+				0,
+			);
+		},
+	});
+
+	pi.registerTool({
 		name: UPDATE_PLAN_TOOL,
 		label: "Update Plan",
 		description: "Create or update the current plan. Use in_progress only for the step actively being executed.",
@@ -490,9 +599,13 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 
 - Inspect and reason before changing anything.
 - Do not call edit or write.
-- Create or refine a concise implementation plan with update_plan.
+- Before creating plan steps, identify meaningful ambiguities that could change the implementation.
+- When clarification is needed, use ask_user with concrete options, a recommendation where useful, and multiple related refinement questions in one call.
+- Every ask_user question includes an Other response automatically.
+- Do not call update_plan or present plan steps until the required choices are confirmed.
+- Once the direction is confirmed, create or refine a concise implementation plan with update_plan.
 - Use safe read-only bash inspection only; avoid commands that mutate files or system state.
-- If you already have enough context, provide the plan and stop.
+- If the request is already specific enough, proceed directly to the plan.
 - Use in_progress only when actual execution begins; planning-only plans may have all steps pending.
 - Keep at most one step in_progress.${currentPlan}`,
 					display: false,

@@ -15,15 +15,16 @@ import { reconcilePlanItems } from "./todo.ts";
 
 test("plan mode removes only mutating tools and restores them without clobbering additions", () => {
 	const entered = enterPlanModeTools(["read", "edit", "write", "bash"]);
-	assert.deepEqual(entered.activeTools, ["read", "bash", "update_plan"]);
+	assert.deepEqual(entered.activeTools, ["read", "bash", "update_plan", "ask_user"]);
 	assert.deepEqual(entered.removedTools, ["edit", "write"]);
 
 	const restored = exitPlanModeTools([...entered.activeTools, "custom_tool"], entered.removedTools, true);
 	assert.deepEqual(restored, ["read", "bash", "custom_tool", "edit", "write", "update_plan"]);
+	assert.equal(restored.includes("ask_user"), false);
 });
 
 test("tool restoration removes update_plan when no tracked plan remains", () => {
-	assert.deepEqual(exitPlanModeTools(["read", "update_plan"], ["edit"], false), ["read", "edit"]);
+	assert.deepEqual(exitPlanModeTools(["read", "update_plan", "ask_user"], ["edit"], false), ["read", "edit"]);
 });
 
 test("implementation selects the first pending item and builds an execution kickoff", () => {

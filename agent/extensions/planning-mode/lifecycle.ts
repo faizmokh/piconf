@@ -1,6 +1,7 @@
 import type { PlanItem } from "./todo.ts";
 
 export const UPDATE_PLAN_TOOL = "update_plan";
+export const ASK_USER_TOOL = "ask_user";
 export const MUTATING_TOOLS = new Set(["edit", "write"]);
 
 function unique(toolNames: string[]): string[] {
@@ -18,16 +19,20 @@ export interface PlanFooterState {
 }
 
 export function enterPlanModeTools(toolNames: string[], previouslyRemoved: string[] = []): EnterPlanToolsResult {
-	const withoutPlanTool = toolNames.filter((name) => name !== UPDATE_PLAN_TOOL);
-	const newlyRemoved = withoutPlanTool.filter((name) => MUTATING_TOOLS.has(name));
+	const withoutPlanTools = toolNames.filter((name) => name !== UPDATE_PLAN_TOOL && name !== ASK_USER_TOOL);
+	const newlyRemoved = withoutPlanTools.filter((name) => MUTATING_TOOLS.has(name));
 	return {
-		activeTools: unique([...withoutPlanTool.filter((name) => !MUTATING_TOOLS.has(name)), UPDATE_PLAN_TOOL]),
+		activeTools: unique([
+			...withoutPlanTools.filter((name) => !MUTATING_TOOLS.has(name)),
+			UPDATE_PLAN_TOOL,
+			ASK_USER_TOOL,
+		]),
 		removedTools: unique([...previouslyRemoved, ...newlyRemoved]),
 	};
 }
 
 export function exitPlanModeTools(toolNames: string[], removedTools: string[], keepPlanTool: boolean): string[] {
-	const current = toolNames.filter((name) => name !== UPDATE_PLAN_TOOL);
+	const current = toolNames.filter((name) => name !== UPDATE_PLAN_TOOL && name !== ASK_USER_TOOL);
 	return unique([...current, ...removedTools, ...(keepPlanTool ? [UPDATE_PLAN_TOOL] : [])]);
 }
 

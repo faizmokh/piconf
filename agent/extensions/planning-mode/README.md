@@ -7,10 +7,11 @@ A Codex/OpenCode-style planning workflow for pi with persistent todo tracking.
 Planning and execution are distinct but share one todo list:
 
 1. `/plan on` enters read-only planning mode.
-2. The agent inspects the project and creates or refines todos with `update_plan`.
-3. `/plan implement` approves the plan, exits planning mode, marks the first pending todo active, and immediately starts an agent turn with an implementation kickoff.
-4. During implementation, `update_plan` or `/todo` keeps progress current.
-5. When every todo completes, the widget collapses to its summary. `/todos expand` shows it again.
+2. When requirements are ambiguous, the agent uses `ask_user` to show selectable clarification options before producing plan steps.
+3. The agent inspects the project and creates or refines todos with `update_plan` after the direction is confirmed.
+4. `/plan implement` approves the plan, exits planning mode, marks the first pending todo active, and immediately starts an agent turn with an implementation kickoff.
+5. During implementation, `update_plan` or `/todo` keeps progress current.
+6. When every todo completes, the widget collapses to its summary. `/todos expand` shows it again.
 
 `/plan off` only leaves planning mode; it does not implicitly start a todo.
 
@@ -18,6 +19,9 @@ Planning and execution are distinct but share one todo list:
 
 - `/plan`, `Cmd+P`, or `Ctrl+Alt+P` toggles planning mode.
 - Planning mode disables `edit` and `write` and limits `bash` to read-only inspection commands.
+- `ask_user` is active only in plan mode and supports single-select, multi-select, grouped questions, and an automatic Other response.
+- The options UI uses `↑`/`↓` to move, `Space` to select, `Enter` to confirm, and `Esc` to return to normal input.
+- Completed answers render as a compact conversation summary; narrow terminals wrap without dropping content.
 - `update_plan` supports stable `id` values plus `pending`, `in_progress`, `blocked`, and `completed` statuses.
 - Planning-only plans may keep every item `pending`; at most one item may be `in_progress`.
 - Multiple `in_progress` items are rejected rather than silently rewritten.
