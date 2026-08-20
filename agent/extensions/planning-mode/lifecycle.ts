@@ -30,6 +30,23 @@ export function implementationTarget(items: PlanItem[]): PlanItem | undefined {
 	return items.find((item) => item.status === "pending");
 }
 
+export function implementationKickoff(items: PlanItem[], target: PlanItem): string {
+	const remaining = items
+		.filter((item) => !item.completed)
+		.map((item) => `${item.step}. [${item.status}] ${item.text} (id: ${item.id})${item.note ? ` — ${item.note}` : ""}`)
+		.join("\n");
+	return `Implement the approved plan now.\n\nStart with ${target.id}: ${target.text}.\nUse update_plan as progress changes and continue through the remaining steps unless blocked.\n\nRemaining plan:\n${remaining}`;
+}
+
+export function triggerImplementationTurn(
+	sendUserMessage: (content: string, options?: { deliverAs?: "followUp" }) => void,
+	isIdle: boolean,
+	kickoff: string,
+): void {
+	if (isIdle) sendUserMessage(kickoff);
+	else sendUserMessage(kickoff, { deliverAs: "followUp" });
+}
+
 export function widgetExpandedAfterTodoChange(previous: PlanItem[], next: PlanItem[], current: boolean): boolean {
 	const wasComplete = previous.length > 0 && previous.every((item) => item.completed);
 	const isComplete = next.length > 0 && next.every((item) => item.completed);

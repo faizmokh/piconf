@@ -4,11 +4,13 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Key, Text, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import {
+	implementationKickoff,
 	implementationTarget,
 	enterPlanModeTools,
 	exitPlanModeTools,
 	MUTATING_TOOLS,
 	planShouldCollapse,
+	triggerImplementationTurn,
 	UPDATE_PLAN_TOOL,
 	widgetExpandedAfterTodoChange,
 } from "./lifecycle.ts";
@@ -383,6 +385,11 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 					target ? `Plan approved. Implementing ${target.id}: ${target.text}` : "Plan approved, but no pending step can be started.",
 					target ? "info" : "warning",
 				);
+				if (target) {
+					const currentTarget = todoItems.find((item) => item.id === target.id) ?? target;
+					const kickoff = implementationKickoff(todoItems, currentTarget);
+					triggerImplementationTurn(pi.sendUserMessage.bind(pi), ctx.isIdle(), kickoff);
+				}
 				return;
 			}
 			if (["clear", "cancel", "reset"].includes(mode)) {

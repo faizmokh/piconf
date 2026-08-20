@@ -4,8 +4,10 @@ import test from "node:test";
 import {
 	enterPlanModeTools,
 	exitPlanModeTools,
+	implementationKickoff,
 	implementationTarget,
 	planShouldCollapse,
+	triggerImplementationTurn,
 	widgetExpandedAfterTodoChange,
 } from "./lifecycle.ts";
 import { reconcilePlanItems } from "./todo.ts";
@@ -23,13 +25,30 @@ test("tool restoration removes update_plan when no tracked plan remains", () => 
 	assert.deepEqual(exitPlanModeTools(["read", "update_plan"], ["edit"], false), ["read", "edit"]);
 });
 
-test("implementation selects the first pending item, not a blocker", () => {
+test("implementation selects the first pending item and builds an execution kickoff", () => {
 	const items = reconcilePlanItems([
 		{ text: "Waiting", status: "blocked", note: "Need access" },
 		{ text: "Ready", status: "pending" },
 		{ text: "Later", status: "pending" },
 	]).items;
-	assert.equal(implementationTarget(items)?.text, "Ready");
+	const target = implementationTarget(items);
+	assert.equal(target?.text, "Ready");
+	assert.ok(target);
+	const started = items.map((item) => item.id === target.id ? { ...item, status: "in_progress" as const } : item);
+	const kickoff = implementationKickoff(started, started[1]!);
+	assert.match(kickoff, /^Implement the approved plan now\./);
+	assert.match(kickoff, /Start with s2: Ready\./);
+	assert.match(kickoff, /2\. \[in_progress\] Ready \(id: s2\)/);
+	assert.match(kickoff, /continue through the remaining steps unless blocked/);
+
+	const calls: Array<{ content: string; options?: { deliverAs?: "followUp" } }> = [];
+	const send = (content: string, options?: { deliverAs?: "followUp" }) => calls.push({ content, options });
+	triggerImplementationTurn(send, true, kickoff);
+	triggerImplementationTurn(send, false, kickoff);
+	assert.deepEqual(calls, [
+		{ content: kickoff, options: undefined },
+		{ content: kickoff, options: { deliverAs: "followUp" } },
+	]);
 });
 
 test("completion auto-collapses, reopening expands, and manual preference controls rendering", () => {

@@ -8,7 +8,7 @@ Planning and execution are distinct but share one todo list:
 
 1. `/plan on` enters read-only planning mode.
 2. The agent inspects the project and creates or refines todos with `update_plan`.
-3. `/plan implement` approves the plan, exits planning mode, and atomically starts the first pending todo.
+3. `/plan implement` approves the plan, exits planning mode, marks the first pending todo active, and immediately starts an agent turn with an implementation kickoff.
 4. During implementation, `update_plan` or `/todo` keeps progress current.
 5. When every todo completes, the widget collapses to its summary. `/todos expand` shows it again.
 
@@ -33,7 +33,7 @@ Planning and execution are distinct but share one todo list:
 - `Ctrl+Alt+P` — toggle planning mode fallback
 - `/plan` — toggle planning mode
 - `/plan on|off` — explicit mode control
-- `/plan implement` — approve, leave planning mode, and start the first pending todo
+- `/plan implement` — approve, leave planning mode, activate the first pending todo, and trigger implementation
 - `/plan status` — show current mode and todos
 - `/plan clear` — clear todos and leave planning mode
 
