@@ -21,6 +21,10 @@ export interface PlanWidgetMetrics {
 	wrap(text: string, width: number): string[];
 }
 
+export interface PlanWidgetOptions {
+	expanded?: boolean;
+}
+
 const PLAIN_STYLES: PlanWidgetStyles = {
 	header: (text) => text,
 	summary: (text) => text,
@@ -101,6 +105,7 @@ export function renderPlanWidget(
 	width: number,
 	styles: PlanWidgetStyles = PLAIN_STYLES,
 	metrics: PlanWidgetMetrics = PLAIN_METRICS,
+	options: PlanWidgetOptions = {},
 ): string[] {
 	if (items.length === 0 || width <= 0) return [];
 
@@ -128,9 +133,20 @@ export function renderPlanWidget(
 			: "";
 	const lines = [headerText + progress];
 
+	const expanded = options.expanded ?? true;
+	const visibleItems = expanded
+		? items
+		: items.every((item) => item.completed)
+			? []
+			: [
+				items.find((item) => item.status === "in_progress") ??
+				items.find((item) => item.status === "blocked") ??
+				items.find((item) => item.status === "pending") ??
+				items.at(-1)!,
+			];
 	const digitWidth = String(items.length).length;
 	const compact = safeWidth <= digitWidth + 7;
-	for (const item of items) {
+	for (const item of visibleItems) {
 		const appearance = itemAppearance(item, styles);
 		const marker = appearance.iconStyle(appearance.symbol);
 		const plainPrefix = compact ? `${appearance.symbol} ` : `${appearance.symbol} ${String(item.step).padStart(digitWidth)} `;

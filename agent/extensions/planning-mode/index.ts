@@ -3,25 +3,39 @@ import type { AssistantMessage, TextContent } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Key, Text, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { renderPlanWidget } from "./ui.ts";
 import {
-	extractPlanItems,
+	implementationTarget,
+	enterPlanModeTools,
+	exitPlanModeTools,
+	MUTATING_TOOLS,
+	planShouldCollapse,
+	UPDATE_PLAN_TOOL,
+	widgetExpandedAfterTodoChange,
+} from "./lifecycle.ts";
+import {
+	addTodo,
+	blockTodo,
+	clearTodos,
+	completeTodo,
 	formatPlanForModel,
 	formatPlanWithStatus,
-	isProtectedEnvPath,
-	isSafeCommand,
 	markCompletedSteps,
 	plansEqual,
 	reconcilePlanItems,
+	removeTodo,
+	startTodo,
+	unblockTodo,
 	type PlanItem,
 	type PlanStatus,
 	type RawPlanItem,
-} from "./utils.ts";
+	type TodoCollection,
+	type TodoMutationResult,
+} from "./todo.ts";
+import { renderPlanWidget } from "./ui.ts";
+import { extractPlanItems, isProtectedEnvPath, isSafeCommand } from "./utils.ts";
 
 const PLAN_STATE_TYPE = "planning-state";
 const PLAN_CONTEXT_TYPE = "planning-context";
-const UPDATE_PLAN_TOOL = "update_plan";
-const MUTATING_TOOLS = new Set(["edit", "write"]);
 const PLAN_MODE_SHORTCUTS = [Key.super("p"), Key.ctrlAlt("p")];
 const PLAN_MODE_SHORTCUT_LABEL = "Cmd+P / Ctrl+Alt+P";
 
@@ -29,6 +43,7 @@ const UpdatePlanParams = Type.Object({
 	explanation: Type.Optional(Type.String({ description: "Why the plan changed, if useful" })),
 	plan: Type.Array(
 		Type.Object({
+			id: Type.Optional(Type.String({ description: "Stable step ID from the current plan, such as s2" })),
 			step: Type.String({ description: "Short actionable step" }),
 			status: Type.Union([
 				Type.Literal("pending"),
@@ -43,10 +58,14 @@ const UpdatePlanParams = Type.Object({
 });
 
 interface PlanningState {
+	version?: number;
 	planModeEnabled: boolean;
 	todos: PlanItem[];
 	nextPlanId?: number;
+	toolsRemovedByPlanMode?: string[];
+	/** Legacy field retained for session migration. */
 	toolsBeforePlanMode?: string[];
+	widgetExpanded?: boolean;
 }
 
 interface UpdatePlanDetails {
@@ -67,34 +86,24 @@ function getTextContent(message: AssistantMessage): string {
 		.join("\n");
 }
 
-function withoutUpdatePlan(toolNames: string[]): string[] {
-	return toolNames.filter((name) => name !== UPDATE_PLAN_TOOL);
-}
-
-function uniqueToolNames(toolNames: string[]): string[] {
-	return [...new Set(toolNames.filter(Boolean))];
-}
-
-function planningToolsFrom(toolNames: string[]): string[] {
-	return uniqueToolNames([...withoutUpdatePlan(toolNames).filter((name) => !MUTATING_TOOLS.has(name)), UPDATE_PLAN_TOOL]);
-}
-
-function trackingToolsFrom(toolNames: string[]): string[] {
-	return uniqueToolNames([...withoutUpdatePlan(toolNames), UPDATE_PLAN_TOOL]);
-}
-
 function normalizeStoredState(data: PlanningState | undefined): PlanningState | undefined {
 	if (!data || typeof data !== "object") return undefined;
 	const reconciled = reconcilePlanItems(
 		(data.todos ?? []) as RawPlanItem[],
 		[],
 		typeof data.nextPlanId === "number" ? data.nextPlanId : 1,
+		{ duplicateInProgress: "demote" },
 	);
+	const legacyTools = Array.isArray(data.toolsBeforePlanMode)
+		? data.toolsBeforePlanMode.filter((name) => MUTATING_TOOLS.has(name))
+		: [];
 	return {
+		version: 2,
 		planModeEnabled: data.planModeEnabled ?? false,
 		todos: reconciled.items,
 		nextPlanId: reconciled.nextPlanId,
-		toolsBeforePlanMode: Array.isArray(data.toolsBeforePlanMode) ? data.toolsBeforePlanMode : undefined,
+		toolsRemovedByPlanMode: Array.isArray(data.toolsRemovedByPlanMode) ? data.toolsRemovedByPlanMode : legacyTools,
+		widgetExpanded: data.widgetExpanded ?? true,
 	};
 }
 
@@ -108,18 +117,30 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 	let planModeEnabled = false;
 	let todoItems: PlanItem[] = [];
 	let nextPlanId = 1;
-	let toolsBeforePlanMode: string[] | undefined;
+	let toolsRemovedByPlanMode: string[] = [];
+	let widgetExpanded = true;
 
 	function cloneItems(items: PlanItem[]): PlanItem[] {
 		return items.map((item) => ({ ...item }));
 	}
 
+	function collection(): TodoCollection {
+		return { items: cloneItems(todoItems), nextPlanId };
+	}
+
+	function assignTodos(items: PlanItem[]): void {
+		widgetExpanded = widgetExpandedAfterTodoChange(todoItems, items, widgetExpanded);
+		todoItems = cloneItems(items);
+	}
+
 	function snapshotState(): PlanningState {
 		return {
+			version: 2,
 			planModeEnabled,
 			todos: cloneItems(todoItems),
 			nextPlanId,
-			toolsBeforePlanMode,
+			toolsRemovedByPlanMode: [...toolsRemovedByPlanMode],
+			widgetExpanded,
 		};
 	}
 
@@ -129,35 +150,30 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 
 	function syncTools(): void {
 		if (planModeEnabled) {
-			if (toolsBeforePlanMode === undefined) toolsBeforePlanMode = withoutUpdatePlan(pi.getActiveTools());
-			pi.setActiveTools(planningToolsFrom(toolsBeforePlanMode));
+			const result = enterPlanModeTools(pi.getActiveTools(), toolsRemovedByPlanMode);
+			toolsRemovedByPlanMode = result.removedTools;
+			pi.setActiveTools(result.activeTools);
 			return;
 		}
 
-		if (toolsBeforePlanMode !== undefined) {
-			const restored = todoItems.length > 0 ? trackingToolsFrom(toolsBeforePlanMode) : withoutUpdatePlan(toolsBeforePlanMode);
-			pi.setActiveTools(restored);
-			toolsBeforePlanMode = undefined;
-			return;
-		}
-
-		if (todoItems.length > 0) {
-			pi.setActiveTools(trackingToolsFrom(pi.getActiveTools()));
-		} else {
-			pi.setActiveTools(withoutUpdatePlan(pi.getActiveTools()));
-		}
+		pi.setActiveTools(exitPlanModeTools(pi.getActiveTools(), toolsRemovedByPlanMode, todoItems.length > 0));
+		toolsRemovedByPlanMode = [];
 	}
 
 	function updateUi(ctx: ExtensionContext): void {
 		const completed = todoItems.filter((item) => item.completed).length;
+		const blocked = todoItems.filter((item) => item.status === "blocked").length;
 		if (planModeEnabled) {
-			ctx.ui.setStatus("planning-mode", ctx.ui.theme.fg("warning", "plan"));
+			ctx.ui.setStatus("planning-mode", ctx.ui.theme.fg("warning", blocked > 0 ? `plan · ${blocked} blocked` : "plan"));
 		} else if (todoItems.length > 0) {
+			const label = `plan ${completed}/${todoItems.length}${blocked > 0 ? ` · ${blocked} blocked` : ""}`;
 			ctx.ui.setStatus(
 				"planning-mode",
 				completed === todoItems.length
-					? ctx.ui.theme.fg("success", `plan ${completed}/${todoItems.length}`)
-					: ctx.ui.theme.fg("accent", `plan ${completed}/${todoItems.length}`),
+					? ctx.ui.theme.fg("success", label)
+					: blocked > 0
+						? ctx.ui.theme.fg("warning", label)
+						: ctx.ui.theme.fg("accent", label),
 			);
 		} else {
 			ctx.ui.setStatus("planning-mode", undefined);
@@ -192,6 +208,7 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 							note: (text) => theme.fg("warning", text),
 						},
 						{ width: visibleWidth, wrap: wrapTextWithAnsi },
+						{ expanded: !planShouldCollapse(snapshot, widgetExpanded) },
 					),
 				invalidate() {},
 			}),
@@ -213,12 +230,22 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 		);
 	}
 
+	function applyMutation(result: TodoMutationResult, ctx: ExtensionContext): { message: string; updated: boolean } {
+		if (result.error) return { message: result.error, updated: false };
+		assignTodos(result.collection.items);
+		nextPlanId = result.collection.nextPlanId;
+		syncTools();
+		updateUi(ctx);
+		persistState();
+		return { message: result.item ? `${result.item.id}: ${result.item.text} [${result.item.status}]` : "Todos updated.", updated: true };
+	}
+
 	function replacePlan(rawItems: RawPlanItem[], ctx: ExtensionContext): { message: string; updated: boolean } {
 		const reconciled = reconcilePlanItems(rawItems, todoItems, nextPlanId);
 		if (reconciled.error) return { message: reconciled.error, updated: false };
 		if (reconciled.items.length === 0) return { message: "No valid plan steps were provided.", updated: false };
 
-		todoItems = reconciled.items;
+		assignTodos(reconciled.items);
 		nextPlanId = reconciled.nextPlanId;
 		syncTools();
 		updateUi(ctx);
@@ -234,6 +261,7 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 		planModeEnabled = false;
 		todoItems = [];
 		nextPlanId = 1;
+		widgetExpanded = true;
 		syncTools();
 		updateUi(ctx);
 		persistState();
@@ -250,7 +278,8 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 		planModeEnabled = nextState.planModeEnabled;
 		todoItems = cloneItems(nextState.todos);
 		nextPlanId = nextState.nextPlanId ?? 1;
-		toolsBeforePlanMode = nextState.toolsBeforePlanMode;
+		toolsRemovedByPlanMode = [...(nextState.toolsRemovedByPlanMode ?? [])];
+		widgetExpanded = nextState.widgetExpanded ?? true;
 		syncTools();
 		updateUi(ctx);
 	}
@@ -278,6 +307,7 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const rawPlan = Array.isArray(params.plan)
 				? params.plan.map((item) => ({
+					id: typeof item.id === "string" ? item.id : undefined,
 					text: String(item.step ?? ""),
 					status: item.status as PlanStatus,
 					note: typeof item.note === "string" ? item.note : undefined,
@@ -324,11 +354,37 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.registerCommand("plan", {
-		description: `Toggle simple plan mode (${PLAN_MODE_SHORTCUT_LABEL})`,
+		description: `Toggle plan mode or begin implementation (${PLAN_MODE_SHORTCUT_LABEL})`,
 		handler: async (args, ctx) => {
 			const mode = args.trim().toLowerCase();
 			if (["on", "enable", "start"].includes(mode)) return setPlanMode(true, ctx);
 			if (["off", "disable", "stop"].includes(mode)) return setPlanMode(false, ctx);
+			if (["implement", "approve", "execute"].includes(mode)) {
+				if (todoItems.length === 0) {
+					ctx.ui.notify("No plan to implement.", "warning");
+					return;
+				}
+				const active = todoItems.find((item) => item.status === "in_progress");
+				const target = active ?? implementationTarget(todoItems);
+				if (target && !active) {
+					const result = startTodo(collection(), target.id);
+					if (result.error) {
+						ctx.ui.notify(result.error, "warning");
+						return;
+					}
+					assignTodos(result.collection.items);
+					nextPlanId = result.collection.nextPlanId;
+				}
+				planModeEnabled = false;
+				syncTools();
+				updateUi(ctx);
+				persistState();
+				ctx.ui.notify(
+					target ? `Plan approved. Implementing ${target.id}: ${target.text}` : "Plan approved, but no pending step can be started.",
+					target ? "info" : "warning",
+				);
+				return;
+			}
 			if (["clear", "cancel", "reset"].includes(mode)) {
 				clearPlan(ctx);
 				ctx.ui.notify("Plan cleared.", "info");
@@ -342,9 +398,58 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 		},
 	});
 
+	pi.registerCommand("todo", {
+		description: "Mutate one todo: add, start, done, block, unblock, remove, or clear",
+		handler: async (args, ctx) => {
+			const trimmed = args.trim();
+			if (!trimmed || ["list", "status"].includes(trimmed.toLowerCase())) {
+				ctx.ui.notify(todoItems.length > 0 ? formatPlanWithStatus(todoItems) : "No plan.", "info");
+				return;
+			}
+
+			const [rawAction = "", ...parts] = trimmed.split(/\s+/);
+			const action = rawAction.toLowerCase();
+			const reference = parts[0] ?? "";
+			let result: TodoMutationResult;
+			if (action === "add") {
+				result = addTodo(collection(), parts.join(" "));
+			} else if (action === "start") {
+				if (planModeEnabled) {
+					ctx.ui.notify("Use /plan implement to start execution and leave plan mode safely.", "warning");
+					return;
+				}
+				result = startTodo(collection(), reference);
+			} else if (["done", "complete"].includes(action)) {
+				result = completeTodo(collection(), reference);
+			} else if (action === "block") {
+				result = blockTodo(collection(), reference, parts.slice(1).join(" "));
+			} else if (action === "unblock") {
+				result = unblockTodo(collection(), reference);
+			} else if (["remove", "delete"].includes(action)) {
+				result = removeTodo(collection(), reference);
+			} else if (action === "clear") {
+				result = clearTodos(collection());
+			} else {
+				ctx.ui.notify("Usage: /todo add <text> | start|done|unblock|remove <id|number> | block <id|number> <reason> | clear", "warning");
+				return;
+			}
+
+			const applied = applyMutation(result, ctx);
+			ctx.ui.notify(applied.message, applied.updated ? "info" : "warning");
+		},
+	});
+
 	pi.registerCommand("todos", {
-		description: "Show the current plan",
-		handler: async (_args, ctx) => {
+		description: "Show todos or expand/collapse the plan widget",
+		handler: async (args, ctx) => {
+			const action = args.trim().toLowerCase();
+			if (["expand", "collapse", "toggle"].includes(action)) {
+				widgetExpanded = action === "toggle" ? !widgetExpanded : action === "expand";
+				updateUi(ctx);
+				persistState();
+				ctx.ui.notify(`Plan widget ${widgetExpanded ? "expanded" : "collapsed"}.`, "info");
+				return;
+			}
 			ctx.ui.notify(todoItems.length > 0 ? formatPlanWithStatus(todoItems) : "No plan.", "info");
 		},
 	});
@@ -418,17 +523,23 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 		if (!lastAssistant) return;
 
 		const assistantText = getTextContent(lastAssistant);
-		if (todoItems.length > 0 && markCompletedSteps(assistantText, todoItems) > 0) {
+		if (planModeEnabled) {
+			const extracted = extractPlanItems(assistantText);
+			if (extracted.length > 0 && !plansEqual(todoItems, extracted)) {
+				const result = replacePlan(extracted, ctx);
+				if (!result.updated) ctx.ui.notify(result.message, "warning");
+			}
+		}
+
+		// Backward-compatible fallback for assistants that emit completion markers.
+		// Apply it after plan extraction so a full rendered plan cannot undo completion.
+		const markedItems = cloneItems(todoItems);
+		if (markedItems.length > 0 && markCompletedSteps(assistantText, markedItems) > 0) {
+			assignTodos(markedItems);
 			syncTools();
 			updateUi(ctx);
 			persistState();
 		}
-
-		if (!planModeEnabled) return;
-		const extracted = extractPlanItems(assistantText);
-		if (extracted.length === 0 || plansEqual(todoItems, extracted)) return;
-		const result = replacePlan(extracted, ctx);
-		if (!result.updated) ctx.ui.notify(result.message, "warning");
 	});
 
 	pi.on("session_start", async (_event, ctx) => {

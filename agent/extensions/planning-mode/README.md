@@ -1,32 +1,54 @@
-# Planning Mode Extension
+# Planning Mode + Todos
 
-A small Codex/OpenCode-style plan helper for pi.
+A Codex/OpenCode-style planning workflow for pi with persistent todo tracking.
+
+## Workflow
+
+Planning and execution are distinct but share one todo list:
+
+1. `/plan on` enters read-only planning mode.
+2. The agent inspects the project and creates or refines todos with `update_plan`.
+3. `/plan implement` approves the plan, exits planning mode, and atomically starts the first pending todo.
+4. During implementation, `update_plan` or `/todo` keeps progress current.
+5. When every todo completes, the widget collapses to its summary. `/todos expand` shows it again.
+
+`/plan off` only leaves planning mode; it does not implicitly start a todo.
 
 ## Behavior
 
-- `/plan`, `Cmd+P`, or `Ctrl+Alt+P` toggles plan mode.
-- In plan mode, `edit` and `write` are disabled so the agent can inspect, reason, and produce a plan first.
-- In plan mode, `bash` is limited to read-only inspection commands. Mutating shell commands are blocked until `/plan off`.
-- `update_plan` tracks a short ordered plan with `pending`, `in_progress`, `blocked`, and `completed` statuses.
-- The plan stays visible in a compact widget and remains available after `/plan off` while the agent implements it.
-- `in_progress` is only for the step actively being executed; planning-only plans can leave every step `pending`.
-- `blocked` steps must include a note explaining the blocker.
-- `.env` edits/writes are always blocked.
+- `/plan`, `Cmd+P`, or `Ctrl+Alt+P` toggles planning mode.
+- Planning mode disables `edit` and `write` and limits `bash` to read-only inspection commands.
+- `update_plan` supports stable `id` values plus `pending`, `in_progress`, `blocked`, and `completed` statuses.
+- Planning-only plans may keep every item `pending`; at most one item may be `in_progress`.
+- Multiple `in_progress` items are rejected rather than silently rewritten.
+- `blocked` items require a note explaining the blocker.
+- Todos remain available after planning mode ends and across reload, resume, and tree navigation.
+- Tool restoration tracks only tools removed by planning mode, preserving tools added by other extensions.
+- `.env` edits and writes are always blocked.
+- `[DONE:s1]` and `[DONE:1]` remain supported as backward-compatible completion markers; `update_plan` is preferred.
 
-## Commands
+## Plan commands
 
-- `Cmd+P` — toggle plan mode (requires a terminal that forwards the Super/Cmd modifier, usually Kitty keyboard protocol)
-- `Ctrl+Alt+P` — toggle plan mode fallback
-- `/plan` — toggle plan mode
-- `/plan on|off` — explicit control
-- `/plan status` — show current state and plan
-- `/plan clear` — clear the plan and exit plan mode
-- `/todos` — show the current plan
+- `Cmd+P` — toggle planning mode (requires a terminal that forwards Super/Cmd, usually Kitty keyboard protocol)
+- `Ctrl+Alt+P` — toggle planning mode fallback
+- `/plan` — toggle planning mode
+- `/plan on|off` — explicit mode control
+- `/plan implement` — approve, leave planning mode, and start the first pending todo
+- `/plan status` — show current mode and todos
+- `/plan clear` — clear todos and leave planning mode
 
-## Usage
+## Todo commands
 
-1. Run `/plan`.
-2. Ask the agent to inspect and plan.
-3. Review the plan.
-4. Run `/plan off` and ask the agent to implement it.
-5. During implementation, the agent can keep the widget in sync with `update_plan` or by emitting `[DONE:s1]` / `[DONE:1]` markers.
+Todos accept a stable ID such as `s2` or the current display number such as `2`.
+
+- `/todo` or `/todo list` — show todos
+- `/todo add <text>` — append a pending todo
+- `/todo start <id|number>` — make one todo active and demote any previous active todo
+- `/todo done <id|number>` — complete a todo
+- `/todo block <id|number> <reason>` — block a todo with an explanation
+- `/todo unblock <id|number>` — return a blocked todo to pending
+- `/todo remove <id|number>` — remove a todo without recycling its stable ID
+- `/todo clear` — clear todos without leaving planning mode
+- `/todos expand|collapse|toggle` — control widget detail
+
+Starting a todo while planning mode is active is intentionally rejected; use `/plan implement` for the safe planning-to-execution transition.

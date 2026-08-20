@@ -47,7 +47,7 @@ test("parses checkbox and named plan statuses", () => {
 	]);
 });
 
-test("allows planning-only plans and clamps duplicate active steps", () => {
+test("allows planning-only plans and rejects duplicate active steps", () => {
 	const planningOnly = reconcilePlanItems([
 		{ text: "Inspect code", status: "pending" },
 		{ text: "Design changes", status: "pending" },
@@ -59,7 +59,19 @@ test("allows planning-only plans and clamps duplicate active steps", () => {
 		{ text: "Implement second", status: "in_progress" },
 		{ text: "Validate", status: "pending" },
 	]);
-	assert.deepEqual(duplicateActive.items.map((item) => item.status), ["in_progress", "pending", "pending"]);
+	assert.deepEqual(duplicateActive.items, []);
+	assert.match(duplicateActive.error ?? "", /multiple in_progress steps/);
+
+	const migrated = reconcilePlanItems(
+		[
+			{ text: "Implement first", status: "in_progress" },
+			{ text: "Implement second", status: "in_progress" },
+		],
+		[],
+		1,
+		{ duplicateInProgress: "demote" },
+	);
+	assert.deepEqual(migrated.items.map((item) => item.status), ["in_progress", "pending"]);
 });
 
 test("preserves stable IDs across insertion, reordering, and explicit wording changes", () => {

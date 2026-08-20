@@ -49,6 +49,15 @@ test("hard-wraps long unbroken content without dropping characters", () => {
 	assert.deepEqual(wrapPlanText("abcdefghijkl", 5), ["abcde", "fghij", "kl"]);
 });
 
+test("collapses to the active row and reduces completed plans to the header", () => {
+	const collapsed = renderPlanWidget(items, 60, undefined, undefined, { expanded: false });
+	assert.equal(collapsed.length, 2);
+	assert.match(collapsed[1] ?? "", /^● 2 Build the improved checklist/);
+
+	const completed = items.map((item) => ({ ...item, status: "completed" as const, completed: true, note: undefined }));
+	assert.deepEqual(renderPlanWidget(completed, 60, undefined, undefined, { expanded: false }), ["PLAN  4/4  ━━━━━━━━━━━━"]);
+});
+
 test("returns no widget lines for an empty plan", () => {
 	assert.deepEqual(renderPlanWidget([], 80), []);
 });
