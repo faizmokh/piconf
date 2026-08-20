@@ -18,6 +18,7 @@ test("allows representative read-only inspection commands", () => {
 test("blocks commands and flags that can write", () => {
 	for (const command of [
 		"awk 'BEGIN { print 1 > \"out\" }'",
+		"python3 - <<'PY'\nprint('mutating-capable')\nPY",
 		"find . -fprint out.txt",
 		"fd . -x touch changed.txt",
 		"rg --pre='touch changed.txt' pattern .",
@@ -44,6 +45,21 @@ test("parses checkbox and named plan statuses", () => {
 		{ id: "s2", step: 2, text: "Refine behavior", status: "in_progress", completed: false, note: undefined },
 		{ id: "s3", step: 3, text: "Add tests", status: "pending", completed: false, note: undefined },
 	]);
+});
+
+test("allows planning-only plans and clamps duplicate active steps", () => {
+	const planningOnly = reconcilePlanItems([
+		{ text: "Inspect code", status: "pending" },
+		{ text: "Design changes", status: "pending" },
+	]);
+	assert.deepEqual(planningOnly.items.map((item) => item.status), ["pending", "pending"]);
+
+	const duplicateActive = reconcilePlanItems([
+		{ text: "Implement first", status: "in_progress" },
+		{ text: "Implement second", status: "in_progress" },
+		{ text: "Validate", status: "pending" },
+	]);
+	assert.deepEqual(duplicateActive.items.map((item) => item.status), ["in_progress", "pending", "pending"]);
 });
 
 test("preserves stable IDs across insertion, reordering, and explicit wording changes", () => {

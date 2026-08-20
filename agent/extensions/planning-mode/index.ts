@@ -9,6 +9,8 @@ import {
 	formatPlanForModel,
 	formatPlanWithStatus,
 	isProtectedEnvPath,
+	isSafeCommand,
+	markCompletedSteps,
 	plansEqual,
 	reconcilePlanItems,
 	type PlanItem,
@@ -28,7 +30,13 @@ const UpdatePlanParams = Type.Object({
 	plan: Type.Array(
 		Type.Object({
 			step: Type.String({ description: "Short actionable step" }),
-			status: Type.Union([Type.Literal("pending"), Type.Literal("in_progress"), Type.Literal("completed")]),
+			status: Type.Union([
+				Type.Literal("pending"),
+				Type.Literal("in_progress"),
+				Type.Literal("blocked"),
+				Type.Literal("completed"),
+			]),
+			note: Type.Optional(Type.String({ description: "Required when status is blocked; explains the blocker" })),
 		}),
 		{ description: "The full current plan in order" },
 	),
@@ -256,12 +264,14 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: UPDATE_PLAN_TOOL,
 		label: "Update Plan",
-		description: "Create or update the current plan. Keep exactly one step in_progress.",
-		promptSnippet: "Track a short plan with pending, in_progress, and completed statuses",
+		description: "Create or update the current plan. Use in_progress only for the step actively being executed.",
+		promptSnippet: "Track a short plan with pending, in_progress, blocked, and completed statuses",
 		promptGuidelines: [
 			"Use update_plan for non-trivial work or whenever the plan changes.",
 			"Keep plans concise: usually 3-7 steps.",
-			"Only one step should be in_progress at a time.",
+			"Planning-only plans may have all steps pending; use in_progress only for the step actively being executed.",
+			"At most one step should be in_progress at a time.",
+			"Use blocked with a note when a step cannot proceed without external input.",
 			"Mark steps completed as you finish them.",
 		],
 		parameters: UpdatePlanParams,
@@ -270,6 +280,7 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 				? params.plan.map((item) => ({
 					text: String(item.step ?? ""),
 					status: item.status as PlanStatus,
+					note: typeof item.note === "string" ? item.note : undefined,
 				}))
 				: [];
 			const result = replacePlan(rawPlan, ctx);
@@ -298,8 +309,14 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 			let text = theme.fg("success", "✓ ") + theme.fg("muted", `Plan ${done}/${details.todos.length}`);
 			if (expanded) {
 				for (const item of details.todos) {
-					const icon = item.completed ? theme.fg("success", "[x]") : item.status === "in_progress" ? theme.fg("accent", "[>]") : theme.fg("dim", "[ ]");
-					text += `\n${icon} ${item.step}. ${item.text}`;
+					const icon = item.completed
+						? theme.fg("success", "[x]")
+						: item.status === "in_progress"
+							? theme.fg("accent", "[>]")
+							: item.status === "blocked"
+								? theme.fg("warning", "[!]")
+								: theme.fg("dim", "[ ]");
+					text += `\n${icon} ${item.step}. ${item.text}${item.note ? ` — ${item.note}` : ""}`;
 				}
 			}
 			return new Text(text, 0, 0);
@@ -346,6 +363,12 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 		if (planModeEnabled && MUTATING_TOOLS.has(event.toolName)) {
 			return { block: true, reason: "Plan mode is on. Turn it off with /plan off before editing files." };
 		}
+		if (planModeEnabled && event.toolName === "bash") {
+			const command = String(event.input.command ?? "");
+			if (!isSafeCommand(command)) {
+				return { block: true, reason: "Plan mode only allows read-only inspection commands. Turn it off with /plan off before mutating files or system state." };
+			}
+		}
 	});
 
 	pi.on("context", async (event) => {
@@ -370,8 +393,10 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 - Inspect and reason before changing anything.
 - Do not call edit or write.
 - Create or refine a concise implementation plan with update_plan.
+- Use safe read-only bash inspection only; avoid commands that mutate files or system state.
 - If you already have enough context, provide the plan and stop.
-- Keep exactly one step in_progress only when actual execution begins.${currentPlan}`,
+- Use in_progress only when actual execution begins; planning-only plans may have all steps pending.
+- Keep at most one step in_progress.${currentPlan}`,
 					display: false,
 				},
 			};
@@ -381,7 +406,7 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 			return {
 				message: {
 					customType: PLAN_CONTEXT_TYPE,
-					content: `Current plan:\n${formatPlanForModel(todoItems)}\n\nUse update_plan as progress changes. Keep exactly one step in_progress at a time.`,
+					content: `Current plan:\n${formatPlanForModel(todoItems)}\n\nUse update_plan as progress changes. Use in_progress only for the step actively being executed; keep at most one step in_progress.`,
 					display: false,
 				},
 			};
@@ -389,11 +414,18 @@ export default function planningModeExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.on("agent_end", async (event, ctx) => {
-		if (!planModeEnabled) return;
 		const lastAssistant = [...event.messages].reverse().find(isAssistantMessage);
 		if (!lastAssistant) return;
 
-		const extracted = extractPlanItems(getTextContent(lastAssistant));
+		const assistantText = getTextContent(lastAssistant);
+		if (todoItems.length > 0 && markCompletedSteps(assistantText, todoItems) > 0) {
+			syncTools();
+			updateUi(ctx);
+			persistState();
+		}
+
+		if (!planModeEnabled) return;
+		const extracted = extractPlanItems(assistantText);
 		if (extracted.length === 0 || plansEqual(todoItems, extracted)) return;
 		const result = replacePlan(extracted, ctx);
 		if (!result.updated) ctx.ui.notify(result.message, "warning");
